@@ -110,23 +110,23 @@ uint wangHash(uint seed)
     return seed;
 }
 
-uint randUint(local RNG* rng)
+uint randUint(private RNG* rng)
 {
     rng->value = wangHash(1664525U * rng->value + 1013904223U);
     return rng->value;
 }
 
-float randFloat(local RNG* rng)
+float randFloat(private RNG* rng)
 {
     return ((float)randUint(rng)) / 0xffffffffU;
 }
 
-void initRNG(uint seed, local RNG* rng)
+void initRNG(uint seed, private RNG* rng)
 {
     rng->value = wangHash(seed);
 }
 
-float2 uniformRandom2d(local RNG* rng)
+float2 uniformRandom2d(private RNG* rng)
 {
     return (float2) (randFloat(rng), randFloat(rng));
 }
@@ -267,30 +267,34 @@ kernel void sphereOcclusion(uint numSources,
                             global Ray* rays,
                             global Hit* hits)
 {
-    uint numRays = get_global_size(0);
-    uint rayIndex = get_global_id(0);
+    uint index = get_global_id(0);
+    uint raysPerListener = get_global_size(0) / numListeners;
+    uint listenerIndex = index / raysPerListener;
+    if (rays[index].extra.y == 0 || hits[index].primid < 0)
+        return;
 
-    for (int i = 0; i < numListeners; ++i)
+    float listenerHit = raySphereIntersect(&rays[index], listeners[listenerIndex].origin, LISTENER_RADIUS);
+    if (0.0f <= listenerHit && listenerHit < hits[index].uvwt.s3)
     {
-        uint index = i * numRays + rayIndex;
+        rays[index].extra.y = 0;
+        hits[index].primid = -1;
+        return;
+    }
 
-        float listenerSphereHitDistance = raySphereIntersect(&rays[index], listeners[i].origin, LISTENER_RADIUS);
-        if (0.0f <= listenerSphereHitDistance && listenerSphereHitDistance < hits[index].uvwt.s3)
+    // Reverb batches contain independent source/listener pairs, not mutually occluding sources.
+    bool paired = numListeners > 1 && numSources == numListeners;
+    uint firstSource = paired ? listenerIndex : 0;
+    uint lastSource = paired ? listenerIndex + 1 : numSources;
+    for (uint j = firstSource; j < lastSource; ++j)
+    {
+        if (distance(sources[j].origin, listeners[listenerIndex].origin) <= SOURCE_RADIUS)
+            continue;
+        float sourceHit = raySphereIntersect(&rays[index], sources[j].origin, SOURCE_RADIUS);
+        if (0.0f <= sourceHit && sourceHit < hits[index].uvwt.s3)
         {
             rays[index].extra.y = 0;
             hits[index].primid = -1;
             return;
-        }
-
-        for (int j = 0; j < numSources; ++j)
-        {
-            float sourceSphereHitDistance = raySphereIntersect(&rays[index], sources[j].origin, SOURCE_RADIUS);
-            if (0.0f <= sourceSphereHitDistance && sourceSphereHitDistance < hits[index].uvwt.s3)
-            {
-                rays[index].extra.y = 0;
-                hits[index].primid = -1;
-                return;
-            }
         }
     }
 }
@@ -364,86 +368,85 @@ kernel void shadeAndBounce(uint numSources,
     uint sourceIndex = (numSources > 1) ? chunkIndex : 0;
     uint shadowRayIndex = get_global_id(0);
 
-    // If this ray is disabled, don't do anything.
-    if (rays[rayIndex].extra.y == 0 || hits[rayIndex].primid < 0)
+    // Inactive rays must still reach the barrier before updating bounced rays.
+    bool active = rays[rayIndex].extra.y != 0 && hits[rayIndex].primid >= 0
+        && hits[rayIndex].uvwt.s3 >= LISTENER_RADIUS;
+    // Each ray samples its own bounce; shared samples correlate entire work groups.
+    RNG rng;
+    initRNG(randomNumber + rayIndex, &rng);
+    float randomFloat = randFloat(&rng);
+    uint randomUint = randUint(&rng);
+
+    float3 hitPoint, hitNormal, hitMaterialAbsorption, rayDirection;
+    float hitDistance;
+    Material hitMaterial;
+    if (active)
+    {
+        // Calculate hit point.
+        rayDirection = rays[rayIndex].d.xyz;
+        int triangleIndex = hits[rayIndex].primid;
+        hitDistance = hits[rayIndex].uvwt.s3;
+        hitPoint = rays[rayIndex].o.xyz + hitDistance * rayDirection;
+
+        // Calculate hit normal.
+        hitNormal = normals[triangleIndex].xyz;
+        if (dot(hitNormal, rayDirection) > 0.0f)
+        {
+            hitNormal = -hitNormal;
+        }
+
+        // Calculate hit material.
+        hitMaterial = materials[materialIndices[triangleIndex]];
+        hitMaterialAbsorption = (float3) (hitMaterial.absorptionLow, hitMaterial.absorptionMid, hitMaterial.absorptionHigh);
+
+        // Calculate shadow ray direction.
+        float3 source = sources[sourceIndex].origin;
+        float hitToSourceDistance = distance(hitPoint, source);
+        float4 hitToSource = (float4) (normalize(source - hitPoint), 0.0f);
+
+        // Skip the ray if:
+        //  a) the hit point is inside the listener, or
+        //  b) the hit point is too close to the source, or
+        //  c) the ray hit a backfacing triangle.
+        if (hitDistance <= LISTENER_RADIUS ||
+            hitToSourceDistance <= irradianceMinDistance ||
+            dot(hitToSource.xyz, hitNormal) < 0.0f)
+        {
+            shadowRays[shadowRayIndex].extra = 0;
+            energyDelay[shadowRayIndex] = (float4) 0.0f;
+        }
+        else
+        {
+            // Generate the shadow ray.
+            shadowRays[shadowRayIndex].o = (float4) (hitPoint + RAY_SURFACE_OFFSET * hitToSource.xyz, hitToSourceDistance);
+            shadowRays[shadowRayIndex].d = hitToSource;
+            shadowRays[shadowRayIndex].extra = (int2) (0xffffffff, 1);
+
+            // Calculate shading values.
+            float3 energy = (1.0f / PI) * hitMaterial.scattering * max(0.0f, dot(hitNormal, hitToSource.xyz));
+            energy += ((SPECULAR_EXPONENT + 2.0f) / (8.0f * PI)) * (1.0f - hitMaterial.scattering) * pow(fabs(dot(normalize(hitToSource.xyz - rayDirection), hitNormal)), SPECULAR_EXPONENT);
+            energy *= scalar;
+            energy *= evaluateDirectivity(hitPoint, sources[sourceIndex], directivities[sourceIndex]);
+            energy *= pointSourceIrradiance(hitToSourceDistance, irradianceMinDistance);
+            energy *= accumEnergyDelay[rayIndex].xyz * ((float3) 1.0f - hitMaterialAbsorption);
+
+            float delay = (hitDistance + hitToSourceDistance) / SPEED_OF_SOUND;
+            delay += accumEnergyDelay[rayIndex].w - (distance(source, listeners[listenerIndex].origin) / SPEED_OF_SOUND);
+
+            energyDelay[shadowRayIndex] = (float4) (energy, delay);
+        }
+
+    }
+    else
     {
         shadowRays[shadowRayIndex].extra = 0;
         reflectedRays[rayIndex].extra = 0;
         energyDelay[shadowRayIndex] = (float4) 0.0f;
-        return;
     }
-
-    // Random number generation for work group.
-    local RNG rng;
-    local float randomFloat;
-    local uint randomUint;
-    if (get_local_id(0) == 0)
-    {
-        initRNG(randomNumber + rayIndex, &rng);
-        randomFloat = randFloat(&rng);
-        randomUint = randUint(&rng);
-    }
-
-    barrier(CLK_LOCAL_MEM_FENCE);
-
-    // Calculate hit point.
-    float3 rayDirection = rays[rayIndex].d.xyz;
-    int triangleIndex = hits[rayIndex].primid;
-    float hitDistance = hits[rayIndex].uvwt.s3;
-    float3 hitPoint = rays[rayIndex].o.xyz + hitDistance * rayDirection;
-
-    // Calculate hit normal.
-    float3 hitNormal = normals[triangleIndex].xyz;
-    if (dot(hitNormal, rayDirection) > 0.0f)
-    {
-        hitNormal = -hitNormal;
-    }
-
-    // Calculate hit material.
-    Material hitMaterial = materials[materialIndices[triangleIndex]];
-    float3 hitMaterialAbsorption = (float3) (hitMaterial.absorptionLow, hitMaterial.absorptionMid, hitMaterial.absorptionHigh);
-
-    // Calculate shadow ray direction.
-    float3 source = sources[sourceIndex].origin;
-    float hitToSourceDistance = distance(hitPoint, source);
-    float4 hitToSource = (float4) (normalize(source - hitPoint), 0.0f);
-
-    // Skip the ray if:
-    //  a) the hit point is inside the listener, or
-    //  b) the hit point is too close to the source, or
-    //  c) the ray hit a backfacing triangle.
-    if (hitDistance <= LISTENER_RADIUS ||
-        hitToSourceDistance <= irradianceMinDistance ||
-        dot(hitToSource.xyz, hitNormal) < 0.0f)
-    {
-        shadowRays[shadowRayIndex].extra = 0;
-        energyDelay[shadowRayIndex] = (float4) 0.0f;
-    }
-    else
-    {
-        // Generate the shadow ray.
-        shadowRays[shadowRayIndex].o = (float4) (hitPoint + RAY_SURFACE_OFFSET * hitToSource.xyz, hitToSourceDistance);
-        shadowRays[shadowRayIndex].d = hitToSource;
-        shadowRays[shadowRayIndex].extra = (int2) (0xffffffff, 1);
-
-        // Calculate shading values.
-        float3 energy = (1.0f / PI) * hitMaterial.scattering * max(0.0f, dot(hitNormal, hitToSource.xyz));
-        energy += ((SPECULAR_EXPONENT + 2.0f) / (8.0f * PI)) * (1.0f - hitMaterial.scattering) * pow(fabs(dot(normalize(hitToSource.xyz - rayDirection), hitNormal)), SPECULAR_EXPONENT);
-        energy *= scalar;
-        energy *= evaluateDirectivity(hitPoint, sources[sourceIndex], directivities[sourceIndex]);
-        energy *= pointSourceIrradiance(hitToSourceDistance, irradianceMinDistance);
-        energy *= accumEnergyDelay[rayIndex].xyz * ((float3) 1.0f - hitMaterialAbsorption);
-
-        float delay = (hitDistance + hitToSourceDistance) / SPEED_OF_SOUND;
-        delay += accumEnergyDelay[rayIndex].w - (distance(source, listeners[listenerIndex].origin) / SPEED_OF_SOUND);
-
-        energyDelay[shadowRayIndex] = (float4) (energy, delay);
-    }
-
     barrier(CLK_GLOBAL_MEM_FENCE);
 
     // Generate the bounced ray.
-    if (numListeners > 1 || sourceIndex == 0)
+    if (active && (numListeners > 1 || sourceIndex == 0))
     {
         accumEnergyDelay[rayIndex].xyz *= ((float3) 1.0f - hitMaterialAbsorption);
         accumEnergyDelay[rayIndex].w += hitDistance / SPEED_OF_SOUND;
@@ -550,13 +553,13 @@ kernel void gatherEnergyField(float scale,
         global float* rayEnergy = (global float*) (&totalEnergy[offset + rayIndex]);
 
         float time = totalEnergy[offset + rayIndex].w;
-        uint bin = convert_uint_sat(floor(time / BIN_DURATION)) * NUM_LOCAL_HISTOGRAMS;
+        uint bin = convert_uint_sat(floor(time / BIN_DURATION));
 
         if (bin < NUM_BINS)
         {
             float energyValue = scale * rayEnergy[band] * shCoefficients[channel * numRays + rayIndex];
             int quantizedEnergyValue = convert_int_sat(floor(energyValue));
-            atomic_add(shiftedLocalEnergy + bin, quantizedEnergyValue);
+            atomic_add(shiftedLocalEnergy + bin * NUM_LOCAL_HISTOGRAMS, quantizedEnergyValue);
         }
     }
 

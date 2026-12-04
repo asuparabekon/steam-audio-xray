@@ -43,3 +43,445 @@ index 0e89fb6..b918240 100644
      else
          kind "SharedLib"
      end
+
+diff --git a/RadeonRays/src/kernels/CL/bvh.cl b/RadeonRays/src/kernels/CL/bvh.cl
+index f19fc35..2de0f21 100644
+--- a/RadeonRays/src/kernels/CL/bvh.cl
++++ b/RadeonRays/src/kernels/CL/bvh.cl
+@@ -36,8 +36,8 @@ DEFINES
+ /*************************************************************************
+  TYPE DEFINITIONS
+  **************************************************************************/
+-#define STARTIDX(x)     (((int)(x->pmin.w)))
+-#define LEAFNODE(x)     (((x).pmin.w) != -1.f)
++#define STARTIDX(x)     (as_int(x->pmin.w))
++#define LEAFNODE(x)     (as_int((x).pmin.w) != -1)
+ 
+ typedef struct 
+ {
+@@ -147,7 +147,7 @@ void IntersectSceneClosest(SceneData const* scenedata,  ray const* r, Intersecti
+             if (LEAFNODE(node))
+             {
+                 IntersectLeafClosest(scenedata, &node, r, isect);
+-                idx = (int)(node.pmax.w);
++                idx = as_int(node.pmax.w);
+             }
+             // Traverse child nodes otherwise.
+             else
+@@ -157,7 +157,7 @@ void IntersectSceneClosest(SceneData const* scenedata,  ray const* r, Intersecti
+         }
+         else
+         {
+-            idx = (int)(node.pmax.w);
++            idx = as_int(node.pmax.w);
+         }
+     };
+ }
+@@ -185,7 +185,7 @@ bool IntersectSceneAny(SceneData const* scenedata,  ray const* r)
+                 }
+                 else
+                 {
+-                    idx = (int)(node.pmax.w);
++                    idx = as_int(node.pmax.w);
+                 }
+             }
+             // Traverse child nodes otherwise.
+@@ -196,7 +196,7 @@ bool IntersectSceneAny(SceneData const* scenedata,  ray const* r)
+         }
+         else
+         {
+-            idx = (int)(node.pmax.w);
++            idx = as_int(node.pmax.w);
+         }
+     };
+ 
+diff --git a/RadeonRays/src/kernels/CL/bvh2l.cl b/RadeonRays/src/kernels/CL/bvh2l.cl
+index 8f5119d..b6d0297 100644
+--- a/RadeonRays/src/kernels/CL/bvh2l.cl
++++ b/RadeonRays/src/kernels/CL/bvh2l.cl
+@@ -42,9 +42,9 @@ TYPE DEFINITIONS
+ 
+ 
+ 
+-#define STARTIDX(x)     (((int)(x->pmin.w)))
+-#define SHAPEIDX(x)     (((int)(x.pmin.w)))
+-#define LEAFNODE(x)     (((x).pmin.w) != -1.f)
++#define STARTIDX(x)     (as_int(x->pmin.w))
++#define SHAPEIDX(x)     (as_int(x.pmin.w))
++#define LEAFNODE(x)     (as_int((x).pmin.w) != -1)
+ 
+ typedef struct
+ {
+@@ -155,7 +155,7 @@ bool IntersectSceneClosest2L(SceneData* scenedata, ray* r, Intersection* isect)
+                     }
+ 
+                     // And goto next node
+-                    idx = (int)(node.pmax.w);
++                    idx = as_int(node.pmax.w);
+                 }
+                 else
+                 {
+@@ -208,7 +208,7 @@ bool IntersectSceneClosest2L(SceneData* scenedata, ray* r, Intersection* isect)
+         else
+         {
+             // We missed the node, goto next one
+-            idx = (int)(node.pmax.w);
++            idx = as_int(node.pmax.w);
+         }
+ 
+         // Here check if we ended up traversing bottom level BVH
+@@ -216,7 +216,7 @@ bool IntersectSceneClosest2L(SceneData* scenedata, ray* r, Intersection* isect)
+         if (idx == -1 && topidx != -1)
+         {
+             //  Proceed to next top level node
+-            idx = (int)(scenedata->nodes[topidx].pmax.w);
++            idx = as_int(scenedata->nodes[topidx].pmax.w);
+             // Set topidx
+             topidx = -1;
+             // Restore ray here
+@@ -259,7 +259,7 @@ bool IntersectSceneAny2L(SceneData* scenedata, ray* r)
+                     if (IntersectLeafAny(scenedata, &node, r))
+                         return true;
+                     // And goto next node
+-                    idx = (int)(node.pmax.w);
++                    idx = as_int(node.pmax.w);
+                 }
+                 else
+                 {
+@@ -313,7 +313,7 @@ bool IntersectSceneAny2L(SceneData* scenedata, ray* r)
+         else
+         {
+             // We missed the node, goto next one
+-            idx = (int)(node.pmax.w);
++            idx = as_int(node.pmax.w);
+         }
+ 
+         // Here check if we ended up traversing bottom level BVH
+@@ -321,7 +321,7 @@ bool IntersectSceneAny2L(SceneData* scenedata, ray* r)
+         if (idx == -1 && topidx != -1)
+         {
+             //  Proceed to next top level node
+-            idx = (int)(scenedata->nodes[topidx].pmax.w);
++            idx = as_int(scenedata->nodes[topidx].pmax.w);
+             // Set topidx
+             topidx = -1;
+             // Restore ray here
+diff --git a/RadeonRays/src/kernels/GLSL/bvh.comp b/RadeonRays/src/kernels/GLSL/bvh.comp
+index 0581aed..f528e09 100644
+--- a/RadeonRays/src/kernels/GLSL/bvh.comp
++++ b/RadeonRays/src/kernels/GLSL/bvh.comp
+@@ -191,8 +191,8 @@ void IntersectClosestRC()
+ }
+ 
+ 
+-#define STARTIDX(x)     ((int(x.pmin.w)))
+-#define LEAFNODE(x)     (((x).pmin.w) != -1.f)
++#define STARTIDX(x)     ((floatBitsToInt(x.pmin.w)))
++#define LEAFNODE(x)     (floatBitsToInt((x).pmin.w) != -1)
+ 
+ bool IntersectBox(in ray r, in vec3 invdir, in bbox box, in float maxt)
+ {
+@@ -322,7 +322,7 @@ bool IntersectSceneAny( in ray r )
+                 }
+                 else
+                 {
+-                    idx = int(node.pmax.w);
++                    idx = floatBitsToInt(node.pmax.w);
+                 }
+             }
+             // Traverse child nodes otherwise.
+@@ -333,7 +333,7 @@ bool IntersectSceneAny( in ray r )
+         }
+         else
+         {
+-            idx = int(node.pmax.w);
++            idx = floatBitsToInt(node.pmax.w);
+         }
+     };
+ 
+@@ -363,7 +363,7 @@ void IntersectSceneClosest( in ray r, inout Intersection isect)
+             if (LEAFNODE(node))
+             {
+                 IntersectLeafClosest( node, r, isect );
+-                idx = int(node.pmax.w);
++                idx = floatBitsToInt(node.pmax.w);
+             }
+             // Traverse child nodes otherwise.
+             else
+@@ -373,7 +373,7 @@ void IntersectSceneClosest( in ray r, inout Intersection isect)
+         }
+         else
+         {
+-            idx = int(node.pmax.w);
++            idx = floatBitsToInt(node.pmax.w);
+         }
+     };
+ }
+diff --git a/RadeonRays/src/kernels/GLSL/bvh2l.comp b/RadeonRays/src/kernels/GLSL/bvh2l.comp
+index 45053b9..83e20b4 100644
+--- a/RadeonRays/src/kernels/GLSL/bvh2l.comp
++++ b/RadeonRays/src/kernels/GLSL/bvh2l.comp
+@@ -197,9 +197,9 @@ void IntersectClosestRC2L()
+ }
+ 
+ 
+-#define STARTIDX(x)     ((int(x.pmin.w)))
+-#define SHAPEIDX(x)     ((int(x.pmin.w)))
+-#define LEAFNODE(x)     ((x.pmin.w) != -1.f)
++#define STARTIDX(x)     ((floatBitsToInt(x.pmin.w)))
++#define SHAPEIDX(x)     ((floatBitsToInt(x.pmin.w)))
++#define LEAFNODE(x)     (floatBitsToInt(x.pmin.w) != -1)
+ 
+ vec3 transform_point(in vec3 p, in vec4 m0, in vec4 m1, in vec4 m2, in vec4 m3)
+ {
+@@ -359,7 +359,7 @@ bool IntersectSceneAny2L(in ray r)
+                     IntersectLeafAny(node, r);
+ 
+                     // And goto next node
+-                    idx = int(node.pmax.w);
++                    idx = floatBitsToInt(node.pmax.w);
+                 }
+                 else
+                 {
+@@ -412,7 +412,7 @@ bool IntersectSceneAny2L(in ray r)
+         else
+         {
+             // We missed the node, goto next one
+-            idx = int(node.pmax.w);
++            idx = floatBitsToInt(node.pmax.w);
+         }
+ 
+         // Here check if we ended up traversing bottom level BVH
+@@ -420,7 +420,7 @@ bool IntersectSceneAny2L(in ray r)
+         if (idx == -1 && topidx != -1)
+         {
+             //  Proceed to next top level node
+-            idx = int(Nodes[topidx].pmax.w);
++            idx = floatBitsToInt(Nodes[topidx].pmax.w);
+             // Set topidx
+             topidx = -1;
+             // Restore ray here
+@@ -472,7 +472,7 @@ void IntersectSceneClosest2L(in ray r, inout Intersection isect)
+                     IntersectLeafClosest(  node, r, shapeid, isect );
+ 
+                     // And goto next node
+-                    idx = int(node.pmax.w);
++                    idx = floatBitsToInt(node.pmax.w);
+                 }
+                 else
+                 {
+@@ -525,7 +525,7 @@ void IntersectSceneClosest2L(in ray r, inout Intersection isect)
+         else
+         {
+             // We missed the node, goto next one
+-            idx = int(node.pmax.w);
++            idx = floatBitsToInt(node.pmax.w);
+         }
+ 
+         // Here check if we ended up traversing bottom level BVH
+@@ -533,7 +533,7 @@ void IntersectSceneClosest2L(in ray r, inout Intersection isect)
+         if (idx == -1 && topidx != -1)
+         {
+             //  Proceed to next top level node
+-            idx = int(Nodes[topidx].pmax.w);
++            idx = floatBitsToInt(Nodes[topidx].pmax.w);
+             // Set topidx
+             topidx = -1;
+             // Restore ray here
+diff --git a/RadeonRays/src/translator/plain_bvh_translator.cpp b/RadeonRays/src/translator/plain_bvh_translator.cpp
+index 2fab808..076e8fd 100644
+--- a/RadeonRays/src/translator/plain_bvh_translator.cpp
++++ b/RadeonRays/src/translator/plain_bvh_translator.cpp
+@@ -26,11 +26,29 @@ THE SOFTWARE.
+ #include "../except/except.h"
+ 
+ #include <cassert>
++#include <cstring>
++#include <cstdint>
+ #include <stack>
+ #include <iostream>
+ 
+ namespace RadeonRays
+ {
++    // Keep all 32 index bits in the unused bounding-box lanes.
++    // Numeric float conversions lose links once a tree exceeds 2^24 nodes.
++    static float EncodeIndex(int32_t value)
++    {
++        float bits;
++        static_assert(sizeof(bits) == sizeof(value), "index storage size");
++        std::memcpy(&bits, &value, sizeof(bits));
++        return bits;
++    }
++    static int32_t DecodeIndex(float bits)
++    {
++        int32_t value;
++        std::memcpy(&value, &bits, sizeof(value));
++        return value;
++    }
++
+     void PlainBvhTranslator::Process(Bvh& bvh)
+     {
+         // WARNING: this is crucial in order for the nodes not to migrate in memory as push_back adds nodes
+@@ -49,27 +67,27 @@ namespace RadeonRays
+         ProcessNode(bvh.m_root);
+ 
+         // Set next ptr
+-        nodes_[rootidx].bounds.pmax.w = -1;
++        nodes_[rootidx].bounds.pmax.w = EncodeIndex(-1);
+ 
+         //
+         for (int i = rootidx; i < (int)nodes_.size(); ++i)
+         {
+-            if (nodes_[i].bounds.pmin.w != -1.f)
++            if (DecodeIndex(nodes_[i].bounds.pmin.w) != -1)
+             {
+                 nodes_[i + 1].bounds.pmax.w = nodes_[i].bounds.pmin.w;
+-                nodes_[(int)(nodes_[i].bounds.pmin.w)].bounds.pmax.w = nodes_[i].bounds.pmax.w;
++                nodes_[DecodeIndex(nodes_[i].bounds.pmin.w)].bounds.pmax.w = nodes_[i].bounds.pmax.w;
+             }
+         }
+ 
+         for (int i = rootidx; i < (int)nodes_.size(); ++i)
+         {
+-            if (nodes_[i].bounds.pmin.w == -1.f)
++            if (DecodeIndex(nodes_[i].bounds.pmin.w) == -1)
+             {
+-                nodes_[i].bounds.pmin.w = (float)extra_[i];
++                nodes_[i].bounds.pmin.w = EncodeIndex(extra_[i]);
+             }
+             else
+             {
+-                nodes_[i].bounds.pmin.w = -1.f;
++                nodes_[i].bounds.pmin.w = EncodeIndex(-1);
+             }
+         }
+     }
+@@ -82,26 +100,26 @@ namespace RadeonRays
+         ProcessNode(bvh.m_root);
+ 
+         // Set next ptr
+-        nodes_[root_].bounds.pmax.w = -1;
++        nodes_[root_].bounds.pmax.w = EncodeIndex(-1);
+ 
+         for (int j = root_; j < root_ + bvh.m_nodecnt; ++j)
+         {
+-            if (nodes_[j].bounds.pmin.w != -1.f)
++            if (DecodeIndex(nodes_[j].bounds.pmin.w) != -1)
+             {
+                 nodes_[j + 1].bounds.pmax.w = nodes_[j].bounds.pmin.w;
+-                nodes_[(int)(nodes_[j].bounds.pmin.w)].bounds.pmax.w = nodes_[j].bounds.pmax.w;
++                nodes_[DecodeIndex(nodes_[j].bounds.pmin.w)].bounds.pmax.w = nodes_[j].bounds.pmax.w;
+             }
+         }
+ 
+         for (int j = root_; j < root_ + bvh.m_nodecnt; ++j)
+         {
+-            if (nodes_[j].bounds.pmin.w == -1.f)
++            if (DecodeIndex(nodes_[j].bounds.pmin.w) == -1)
+             {
+-                nodes_[j].bounds.pmin.w = (float)extra_[j];
++                nodes_[j].bounds.pmin.w = EncodeIndex(extra_[j]);
+             }
+             else
+             {
+-                nodes_[j].bounds.pmin.w = -1.f;
++                nodes_[j].bounds.pmin.w = EncodeIndex(-1);
+             }
+         }
+ 
+@@ -140,26 +158,26 @@ namespace RadeonRays
+             ProcessNode(bvhs[i]->m_root, offsets[i]);
+ 
+             // Set next ptr
+-            nodes_[currentroot].bounds.pmax.w = -1;
++            nodes_[currentroot].bounds.pmax.w = EncodeIndex(-1);
+ 
+             for (int j = currentroot; j < currentroot + bvhs[i]->m_nodecnt; ++j)
+             {
+-                if (nodes_[j].bounds.pmin.w != -1.f)
++                if (DecodeIndex(nodes_[j].bounds.pmin.w) != -1)
+                 {
+                     nodes_[j + 1].bounds.pmax.w = nodes_[j].bounds.pmin.w;
+-                    nodes_[(int)(nodes_[j].bounds.pmin.w)].bounds.pmax.w = nodes_[j].bounds.pmax.w;
++                    nodes_[DecodeIndex(nodes_[j].bounds.pmin.w)].bounds.pmax.w = nodes_[j].bounds.pmax.w;
+                 }
+             }
+ 
+             for (int j = currentroot; j < currentroot + bvhs[i]->m_nodecnt; ++j)
+             {
+-                if (nodes_[j].bounds.pmin.w == -1.f)
++                if (DecodeIndex(nodes_[j].bounds.pmin.w) == -1)
+                 {
+-                    nodes_[j].bounds.pmin.w = (float)extra_[j];
++                    nodes_[j].bounds.pmin.w = EncodeIndex(extra_[j]);
+                 }
+                 else
+                 {
+-                    nodes_[j].bounds.pmin.w = -1.f;
++                    nodes_[j].bounds.pmin.w = EncodeIndex(-1);
+                 }
+             }
+         }
+@@ -171,26 +189,26 @@ namespace RadeonRays
+         ProcessNode(bvhs[numbvhs]->m_root);
+ 
+         // Set next ptr
+-        nodes_[root_].bounds.pmax.w = -1;
++        nodes_[root_].bounds.pmax.w = EncodeIndex(-1);
+ 
+         for (int j = root_; j < root_ + bvhs[numbvhs]->m_nodecnt; ++j)
+         {
+-            if (nodes_[j].bounds.pmin.w != -1.f)
++            if (DecodeIndex(nodes_[j].bounds.pmin.w) != -1)
+             {
+                 nodes_[j + 1].bounds.pmax.w = nodes_[j].bounds.pmin.w;
+-                nodes_[(int)(nodes_[j].bounds.pmin.w)].bounds.pmax.w = nodes_[j].bounds.pmax.w;
++                nodes_[DecodeIndex(nodes_[j].bounds.pmin.w)].bounds.pmax.w = nodes_[j].bounds.pmax.w;
+             }
+         }
+ 
+         for (int j = root_; j < root_ + bvhs[numbvhs]->m_nodecnt; ++j)
+         {
+-            if (nodes_[j].bounds.pmin.w == -1.f)
++            if (DecodeIndex(nodes_[j].bounds.pmin.w) == -1)
+             {
+-                nodes_[j].bounds.pmin.w = (float)extra_[j];
++                nodes_[j].bounds.pmin.w = EncodeIndex(extra_[j]);
+             }
+             else
+             {
+-                nodes_[j].bounds.pmin.w = -1.f;
++                nodes_[j].bounds.pmin.w = EncodeIndex(-1);
+             }
+         }
+ 
+@@ -208,12 +226,12 @@ namespace RadeonRays
+         {
+             int startidx = n->startidx;
+             extra = startidx;
+-            node.bounds.pmin.w = -1.f;
++            node.bounds.pmin.w = EncodeIndex(-1);
+         }
+         else
+         {
+             ProcessNode(n->lc);
+-            node.bounds.pmin.w = (float)ProcessNode(n->rc);
++            node.bounds.pmin.w = EncodeIndex(ProcessNode(n->rc));
+         }
+ 
+         return idx;
+@@ -231,12 +249,12 @@ namespace RadeonRays
+         {
+             int startidx = n->startidx + offset;
+             extra = startidx;
+-            node.bounds.pmin.w = -1.f;
++            node.bounds.pmin.w = EncodeIndex(-1);
+         }
+         else
+         {
+             ProcessNode(n->lc, offset);
+-            node.bounds.pmin.w = (float)ProcessNode(n->rc, offset);
++            node.bounds.pmin.w = EncodeIndex(ProcessNode(n->rc, offset));
+         }
+ 
+         return idx;

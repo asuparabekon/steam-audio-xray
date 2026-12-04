@@ -18,7 +18,10 @@
 
 #include "opencl_device.h"
 
+#if defined(IPL_OS_WINDOWS)
 #include <Windows.h>
+#include "library.h"
+#endif
 
 #if defined(IPL_USES_TRUEAUDIONEXT)
 #include <public/include/core/Factory.h>
@@ -52,6 +55,18 @@ OpenCLDeviceList::OpenCLDeviceList(OpenCLDeviceType type,
 
 void OpenCLDeviceList::enumerateOpenCL(OpenCLDeviceType type)
 {
+#if defined(IPL_OS_WINDOWS)
+    // OpenCL.dll is delay-loaded. Without an OpenCL runtime, the first OpenCL call would
+    // raise an unhandled delay-load exception instead of reporting that there is no device.
+    // Same search as the delay-load hook in library.cpp: next to phonon.dll, then the default.
+    auto openCL = Library::load("OpenCL.dll");
+    if (!openCL)
+        openCL = LoadLibraryA("OpenCL.dll");
+    if (!openCL)
+        throw Exception(Status::Initialization);
+    FreeLibrary(openCL);
+#endif
+
     cl_uint numPlatforms = 0;
     auto status = clGetPlatformIDs(0, nullptr, &numPlatforms);
     if (status != CL_SUCCESS)
@@ -407,10 +422,12 @@ OpenCLDevice::~OpenCLDevice()
     clReleaseCommandQueue(mConvolutionQueue);
     clReleaseContext(mContext);
 
+#if defined(IPL_USES_TRUEAUDIONEXT)
     if (mAMF)
     {
         FreeLibrary(reinterpret_cast<HMODULE>(mAMF));
     }
+#endif
 }
 
 size_t OpenCLDevice::paddedSize(size_t size) const

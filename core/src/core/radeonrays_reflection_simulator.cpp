@@ -447,7 +447,7 @@ void RadeonRaysReflectionSimulator::sphereOcclusion(int numSources,
     clSetKernelArg(mSphereOcclusion.kernel(), argIndex++, sizeof(cl_mem), &mRays[mCurrentRayBuffer].clBuffer());
     clSetKernelArg(mSphereOcclusion.kernel(), argIndex++, sizeof(cl_mem), &mHits.clBuffer());
 
-    size_t globalSize[] = { static_cast<size_t>(numRays) };
+    size_t globalSize[] = { static_cast<size_t>(numRays * numListeners) };
 
     clEnqueueNDRangeKernel(mRadeonRays->openCL().irUpdateQueue(), mSphereOcclusion.kernel(), 1, nullptr,
                            globalSize, nullptr, 0, nullptr, nullptr);

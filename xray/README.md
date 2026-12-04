@@ -1,7 +1,7 @@
 # Steam Audio for X-Ray
 
 Based on Steam Audio 4.8.1. This fork changes how baked probe paths are used
-for sound direction and attenuation in X-Ray.
+for sound direction and attenuation in X-Ray, and fixes GPU reflection baking.
 
 ## Pathing changes
 
@@ -25,11 +25,36 @@ The non-IPP complex multiply-accumulate routine now uses an unaligned load for
 the output buffer, matching its unaligned store. The aligned load could crash
 when the buffer started at an 8-byte offset from a 16-byte boundary.
 
+## GPU reflection baking
+
+Radeon Rays reverb batches now test each probe against its own source and listener.
+Terminating one ray no longer skips tests for other probes.
+Rays that hit within the listener radius stop, matching the CPU backend.
+
+The GPU kernel keeps inactive rays in synchronization and samples bounce choices
+per ray. Its histogram now retains arrivals beyond 1.28 seconds, up to the
+existing 2.56-second capacity. Plain OpenCL builds on Linux no longer require
+Windows-only TrueAudio Next headers.
+
+The Radeon Rays patch (`core/build/radeonrays.patch`) stores BVH node links as
+raw integer bits instead of converting them to floats, which lost links in trees
+with more than 2^24 nodes. Its OpenCL kernels decode them to match, so the
+embedded kernel cache must be generated from the patched kernels.
+
+On Windows, `OpenCL.dll` is delay-loaded. Listing OpenCL devices now fails with
+an error when no OpenCL runtime can be loaded, instead of raising an unhandled
+delay-load exception.
+
 ## Building
 
 Follow the SDK [build instructions](../core/doc/build-instructions.rst).
-The Windows build used for X-Ray uses MSVC 14.44, Embree 4.4 and PFFFT
-(`STEAMAUDIO_ENABLE_EMBREE=ON`, `STEAMAUDIO_ENABLE_IPP=OFF`).
+The Windows build used for X-Ray uses MSVC 14.44, Embree 4.4, PFFFT and
+Radeon Rays (`STEAMAUDIO_ENABLE_EMBREE=ON`, `STEAMAUDIO_ENABLE_IPP=OFF`,
+`STEAMAUDIO_ENABLE_RADEONRAYS=ON`, `STEAMAUDIO_ENABLE_TRUEAUDIONEXT=OFF`).
+Radeon Rays is built as static libraries from the pinned source with
+`core/build/radeonrays.patch` applied. The phonon target links `OpenCL.dll` with
+`/DELAYLOAD`, so the DLL still loads on systems without an OpenCL driver; check
+with `dumpbin /dependents` that it is listed only as a delay-load dependency.
 
 ## Tests
 
@@ -46,3 +71,7 @@ The tests cover buffer alignment, bend loss, custom callbacks, route visibility
 and arrival direction. Assertions stay enabled in Release builds. The alignment
 test disables AVX on GCC/Clang x86 builds because AVX can hide the SSE alignment
 fault; use the default SSE2 target with MSVC.
+
+Add `-DSTEAMAUDIO_TEST_OPENCL=ON` to run the GPU kernel tests. This requires
+OpenCL headers, a loader and a GPU driver. The tests check late arrivals and
+independence between probes in a reverb batch.
