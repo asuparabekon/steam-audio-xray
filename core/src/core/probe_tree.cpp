@@ -155,12 +155,33 @@ void ProbeTree::getInfluencingProbes(const Vector3f& point,
         {
             if (node->isLeaf())
             {
-                if (probes[node->getProbeIndex()].influence.contains(point))
+                // Keep the nearest maxInfluencingProbes of all probes whose sphere holds the point, not the first ones
+                // the traversal meets: with overlapping spheres, a near probe must not lose its slot to a far one.
+                const auto index = node->getProbeIndex();
+                const auto& influence = probes[index].influence;
+                if (influence.contains(point))
                 {
-                    probeIndices[numInfluencingProbes] = node->getProbeIndex();
-                    ++numInfluencingProbes;
-                    if (numInfluencingProbes >= maxInfluencingProbes)
-                        break;
+                    const auto distance = (influence.center - point).lengthSquared();
+                    if (numInfluencingProbes < maxInfluencingProbes)
+                    {
+                        probeIndices[numInfluencingProbes++] = index;
+                    }
+                    else
+                    {
+                        auto farthest = 0;
+                        auto farthestDistance = -1.0f;
+                        for (auto i = 0; i < maxInfluencingProbes; ++i)
+                        {
+                            const auto d = (probes[probeIndices[i]].influence.center - point).lengthSquared();
+                            if (d > farthestDistance)
+                            {
+                                farthest = i;
+                                farthestDistance = d;
+                            }
+                        }
+                        if (distance < farthestDistance)
+                            probeIndices[farthest] = index;
+                    }
                 }
             }
             else
@@ -174,6 +195,43 @@ void ProbeTree::getInfluencingProbes(const Vector3f& point,
 
                 stack.push(farChild);
                 node = nearChild;
+                continue;
+            }
+        }
+
+        if (stack.isEmpty())
+            break;
+
+        node = stack.pop();
+    }
+}
+
+void ProbeTree::getAllInfluencingProbes(const Vector3f& point,
+                                        const Probe* probes,
+                                        vector<std::pair<float, int>>& found) const
+{
+    PROFILE_FUNCTION();
+
+    found.clear();
+
+    Stack<const ProbeTreeNode*, kProbeLookupStackSize> stack;
+    const auto* node = &mNodes[0];
+
+    while (true)
+    {
+        if (node->box.contains(point))
+        {
+            if (node->isLeaf())
+            {
+                const auto index = node->getProbeIndex();
+                const auto& influence = probes[index].influence;
+                if (influence.contains(point))
+                    found.push_back({(influence.center - point).lengthSquared(), index});
+            }
+            else
+            {
+                stack.push(&node->getRightChild());
+                node = &node->getLeftChild();
                 continue;
             }
         }

@@ -104,6 +104,11 @@ public:
                               int maxInfluencingProbes,
                               int* probeIndices);
 
+    // Every probe whose sphere holds the point, as (squared distance to its centre, index), unsorted.
+    void getAllInfluencingProbes(const Vector3f& point,
+                                 const Probe* probes,
+                                 vector<std::pair<float, int>>& found) const;
+
 private:
     static const int kProbeLookupStackSize;
 

@@ -3468,6 +3468,17 @@ IPLAPI void IPLCALL iplProbeBatchGetEnergyField(IPLProbeBatch probeBatch, IPLBak
 */
 IPLAPI void IPLCALL iplProbeBatchGetReverb(IPLProbeBatch probeBatch, IPLBakedDataIdentifier* identifier, IPLint32 probeIndex, IPLfloat32* reverbTimes);
 
+/** Copies one probe's baked reflections data (energy field and parametric reverb) from a probe in another probe batch,
+    adding the data layer to \c probeBatch if it has none. Lets a probe shared by overlapping batches be baked once.
+
+    \param  probeBatch  The probe batch to copy into.
+    \param  probeIndex  The index of the probe to copy into.
+    \param  source      The probe batch to copy from.
+    \param  sourceIndex The index of the probe to copy from.
+    \param  identifier  The identifier of the baked reflections data layer.
+*/
+IPLAPI void IPLCALL iplProbeBatchCopyBakedProbe(IPLProbeBatch probeBatch, IPLint32 probeIndex, IPLProbeBatch source, IPLint32 sourceIndex, IPLBakedDataIdentifier* identifier);
+
 /** \} */
 
 

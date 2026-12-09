@@ -183,6 +183,13 @@ public:
                                       ProbeNeighborhood& neighborhood,
                                       int offset = 0);
 
+    // The nearest kMaxProbesPerBatch probes whose sphere holds the point and that see it. Large overlapping spheres
+    // (a sparse layer) can hold dozens of probes, the nearest of them all behind a wall: picking first and testing
+    // visibility after would leave the point without a probe while farther visible ones hold it.
+    void getVisibleInfluencingProbes(const IScene& scene,
+                                     const Vector3f& point,
+                                     ProbeNeighborhood& neighborhood);
+
     flatbuffers::Offset<Serialized::ProbeBatch> serialize(SerializedObject& serializedObject) const;
 
     void serializeAsRoot(SerializedObject& serializedObject) const;

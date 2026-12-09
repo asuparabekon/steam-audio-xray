@@ -320,6 +320,35 @@ void CProbeBatch::getReverb(IPLBakedDataIdentifier* identifier, int probeIndex, 
     memcpy(reverbTimes, _sourceReverbTimes->reverbTimes, Bands::kNumBands * sizeof(float));
 }
 
+void CProbeBatch::copyBakedProbe(IPLint32 probeIndex, IProbeBatch* source, IPLint32 sourceIndex, IPLBakedDataIdentifier* identifier)
+{
+    if (!source || !identifier)
+        return;
+
+    auto _probeBatch = mHandle.get();
+    auto _source = static_cast<CProbeBatch*>(source)->mHandle.get();
+    if (!_probeBatch || !_source)
+        return;
+
+    const auto& _identifier = *reinterpret_cast<BakedDataIdentifier*>(identifier);
+    if (_identifier.type != BakedDataType::Reflections || !_source->hasData(_identifier))
+        return;
+
+    if (probeIndex < 0 || _probeBatch->numProbes() <= probeIndex || sourceIndex < 0 || _source->numProbes() <= sourceIndex)
+        return;
+
+    const auto& sourceData = static_cast<BakedReflectionsData&>((*_source)[_identifier]);
+    if (!_probeBatch->hasData(_identifier))
+    {
+        _probeBatch->addData(_identifier, make_unique<BakedReflectionsData>(_identifier, _probeBatch->numProbes(),
+            sourceData.hasConvolution(), sourceData.hasParametric()));
+    }
+
+    auto& dstData = static_cast<BakedReflectionsData&>((*_probeBatch)[_identifier]);
+    dstData.ensureLayers(sourceData.hasConvolution(), sourceData.hasParametric());
+    dstData.copyProbe(probeIndex, sourceData, sourceIndex);
+}
+
 
 // --------------------------------------------------------------------------------------------------------------------
 // CContext

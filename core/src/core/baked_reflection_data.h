@@ -92,6 +92,15 @@ public:
 
     Reverb* lookupReverb(int index);
 
+    // Copies one probe's baked energy field and reverb from another batch's data of the same kind.
+    void copyProbe(int index, const BakedReflectionsData& source, int sourceIndex);
+
+    // Grows missing convolution/parametric storage without marking unrelated probes dirty.
+    void ensureLayers(bool convolution, bool parametric);
+
+    bool hasConvolution() const { return mHasConvolution; }
+    bool hasParametric() const { return mHasParametric; }
+
     vector<unique_ptr<EnergyField>>& getEnergyFields() { return mEnergyFields; }
     vector<Reverb>& getReverbs() { return mReverbs; }
 

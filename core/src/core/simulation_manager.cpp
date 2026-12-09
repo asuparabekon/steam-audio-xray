@@ -110,6 +110,18 @@ SimulationManager::SimulationManager(bool enableDirect,
         }
 
         mThreadPool = make_unique<ThreadPool>(numThreads);
+
+        // The CPU reconstructor's noise is seeded alike in every instance, so a source's response does not depend on
+        // which thread builds it.
+        if (numThreads > 1 && sceneType != SceneType::RadeonRays &&
+            (indirectType == IndirectEffectType::Convolution || indirectType == IndirectEffectType::Hybrid))
+        {
+            for (auto i = 0; i < numThreads; ++i)
+            {
+                mThreadReconstructors.push_back(make_unique<Reconstructor>(maxDuration, maxOrder, samplingRate));
+                mThreadPartitioners.push_back(make_unique<OverlapSavePartitioner>(frameSize));
+            }
+        }
     }
 
     mSharedData = make_unique<SharedSimulationData>();
@@ -481,7 +493,21 @@ void SimulationManager::reconstructImpulseResponses()
                                        mSharedData->reflection.duration, mSharedData->reflection.order);
     }
 
-    if (mEnergyFieldsForReconstruction.size() > 0)
+    if (!mThreadReconstructors.empty() && mImpulseResponses.size() > 1)
+    {
+        mJobGraph.reset();
+        for (auto i = 0; i < static_cast<int>(mImpulseResponses.size()); ++i)
+        {
+            mJobGraph.addJob([this, i](int threadId, std::atomic<bool>&)
+            {
+                mThreadReconstructors[threadId]->reconstruct(1, &mEnergyFieldsForReconstruction[i], &mDistanceAttenuationCorrectionCurves[i],
+                                                             &mAirAbsorptionModels[i], &mImpulseResponses[i], mSharedData->reflection.reconstructionType,
+                                                             mSharedData->reflection.duration, mSharedData->reflection.order);
+            });
+        }
+        mThreadPool->process(mJobGraph);
+    }
+    else if (mEnergyFieldsForReconstruction.size() > 0)
     {
         mReconstructor->reconstruct(static_cast<int>(mImpulseResponses.size()), mEnergyFieldsForReconstruction.data(),
                                     mDistanceAttenuationCorrectionCurves.data(), mAirAbsorptionModels.data(),
@@ -564,6 +590,9 @@ void SimulationManager::partitionImpulseResponses(int numChannels, int numSample
 {
     PROFILE_FUNCTION();
 
+    vector<SimulationData*> partitionSources;
+    partitionSources.reserve(mSourceData[0].size());
+
     for (auto& source : mSourceData[0])
     {
         if (!source->reflectionInputs.enabled)
@@ -583,12 +612,30 @@ void SimulationManager::partitionImpulseResponses(int numChannels, int numSample
         }
         else if (mIndirectType != IndirectEffectType::Parametric)
         {
-            mPartitioner->partition(*source->reflectionState.impulseResponse, numChannels, numSamples, *source->reflectionOutputs.overlapSaveFIR.writeBuffer);
-
-            source->reflectionOutputs.overlapSaveFIR.commitWriteBuffer();
-            source->reflectionOutputs.numChannels = numChannels;
-            source->reflectionOutputs.numSamples = numSamples;
+            partitionSources.push_back(source.get());
         }
+    }
+
+    auto partitionSource = [numChannels, numSamples](SimulationData* source, OverlapSavePartitioner& partitioner)
+    {
+        partitioner.partition(*source->reflectionState.impulseResponse, numChannels, numSamples, *source->reflectionOutputs.overlapSaveFIR.writeBuffer);
+
+        source->reflectionOutputs.overlapSaveFIR.commitWriteBuffer();
+        source->reflectionOutputs.numChannels = numChannels;
+        source->reflectionOutputs.numSamples = numSamples;
+    };
+
+    if (!mThreadPartitioners.empty() && partitionSources.size() > 1)
+    {
+        mJobGraph.reset();
+        for (auto* source : partitionSources)
+            mJobGraph.addJob([this, source, partitionSource](int threadId, std::atomic<bool>&) { partitionSource(source, *mThreadPartitioners[threadId]); });
+        mThreadPool->process(mJobGraph);
+    }
+    else
+    {
+        for (auto* source : partitionSources)
+            partitionSource(source, *mPartitioner);
     }
 
 #if defined(IPL_USES_TRUEAUDIONEXT)
@@ -618,8 +665,7 @@ void SimulationManager::simulatePathing()
             auto& simulator = *mPathSimulators[0][source->pathingInputs.probes.get()];
 
             sourceProbes.reset();
-            probeBatch->getInfluencingProbes(source->pathingInputs.source.origin, sourceProbes);
-            sourceProbes.checkOcclusion(*mScene, source->pathingInputs.source.origin);
+            probeBatch->getVisibleInfluencingProbes(*mScene, source->pathingInputs.source.origin, sourceProbes);
             sourceProbes.calcWeights(source->pathingInputs.source.origin);
 
             if (prevListenerProbeBatch != probeBatch)
@@ -627,8 +673,7 @@ void SimulationManager::simulatePathing()
                 prevListenerProbeBatch = probeBatch;
 
                 listenerProbes.reset();
-                probeBatch->getInfluencingProbes(mSharedData->pathing.listener.origin, listenerProbes);
-                listenerProbes.checkOcclusion(*mScene, mSharedData->pathing.listener.origin);
+                probeBatch->getVisibleInfluencingProbes(*mScene, mSharedData->pathing.listener.origin, listenerProbes);
                 listenerProbes.calcWeights(mSharedData->pathing.listener.origin);
             }
 

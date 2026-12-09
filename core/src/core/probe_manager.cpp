@@ -17,6 +17,8 @@
 #include "probe_manager.h"
 #include "profiler.h"
 
+#include <algorithm>
+
 namespace ipl {
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -175,10 +177,16 @@ void ProbeManager::getInfluencingProbes(const Vector3f& point,
         neighborhood.reset();
     }
 
+    // Only baked reflections look probes up here: a batch without them (pathing only) would take a share of the
+    // weights, and BakedReflectionsData would read its own arrays with that batch's probe indices.
     auto offset = 0;
     for (const auto& batch : mProbeBatches[0])
     {
-        batch->getInfluencingProbes(point, neighborhood, offset);
+        const auto& data = batch->getData();
+        const auto hasReflections = std::any_of(data.begin(), data.end(),
+            [](const auto& entry) { return entry.first.type == BakedDataType::Reflections; });
+        if (hasReflections)
+            batch->getInfluencingProbes(point, neighborhood, offset);
         offset += ProbeNeighborhood::kMaxProbesPerBatch;
     }
 }

@@ -3,6 +3,7 @@
 #include "vector.h"
 #include "containers.h"
 #include "math_functions.h"
+#include <cstdint>
 
 namespace ipl
 {
@@ -17,9 +18,20 @@ struct ResolvedPath
     // consecutive duplicates must be removed by the caller.
     template <typename Occluded> bool resolve(vector<Vector3f> &points, Occluded occluded)
     {
+        reset();
+        return pull(points, occluded) && relax(points, occluded);
+    }
+
+    void reset()
+    {
         length = 0.0f;
         direction = Vector3f(0.0f, 0.0f, 0.0f);
         bends.clear();
+    }
+
+    // Keeps only the points the route needs to stay visible. The result depends on the points alone.
+    template <typename Occluded> static bool pull(vector<Vector3f> &points, Occluded &occluded)
+    {
         if (points.size() < 2)
             return false;
         for (const auto &point : points)
@@ -41,18 +53,30 @@ struct ResolvedPath
             current = next;
         }
         points.resize(write);
-        if (points.size() < 2)
-            return false;
+        return points.size() >= 2;
+    }
+
+    // Refines pulled points and sets the length, bends and direction. The result depends on the points alone.
+    template <typename Occluded> bool relax(vector<Vector3f> &points, Occluded &occluded)
+    {
+        reset();
 
         // Move intermediate points toward the chord between their neighbors,
         // checking visibility of both segments after each proposed move.
         constexpr float spatialTolerance = 0.02f;
+        // A point whose last visit moved nothing would repeat the same searches until it or a neighbor moves: such
+        // points are skipped (bit i set). Points past the 64th are always visited.
+        std::uint64_t settled = 0;
+        const auto unsettle = [&](size_t i) { if (i < 64) settled &= ~(std::uint64_t{1} << i); };
         for (auto pass = 0; pass < 4 && points.size() > 2; ++pass)
         {
             auto moved = false;
             for (auto step = size_t{1}; step + 1 < points.size(); ++step)
             {
                 const auto i = (pass % 2 == 0) ? step : points.size() - 1 - step;
+                if (i < 64 && (settled >> i & 1))
+                    continue;
+                auto movedHere = false;
                 const auto a = points[i - 1];
                 const auto b = points[i + 1];
                 const auto chord = b - a;
@@ -64,8 +88,10 @@ struct ResolvedPath
                 // Also try each neighbor: projection onto the chord alone can leave
                 // a point behind the listener and distort the arrival direction.
                 const Vector3f targets[] = {a + chord * t, a, b};
-                for (const auto &target : targets)
+                const size_t firstTarget = (t <= 0.0f || t >= 1.0f) ? 1 : 0;
+                for (auto targetIndex = firstTarget; targetIndex < 3; ++targetIndex)
                 {
+                    const auto &target = targets[targetIndex];
                     const auto delta = target - points[i];
                     const auto distance = delta.length();
                     if (distance <= spatialTolerance)
@@ -85,20 +111,45 @@ struct ResolvedPath
                     if (low * distance > spatialTolerance)
                     {
                         points[i] += delta * low;
-                        moved = true;
+                        moved = movedHere = true;
                     }
                 }
+                if (movedHere)
+                {
+                    unsettle(i - 1);
+                    unsettle(i + 1);
+                }
+                else if (i < 64)
+                    settled |= std::uint64_t{1} << i;
             }
             // A relaxed point can make an adjacent node redundant.
             for (auto i = size_t{1}; i + 1 < points.size();)
             {
                 if (!occluded(points[i - 1], points[i + 1]))
+                {
                     points.erase(points.begin() + i);
+                    if (i < 64)
+                    {
+                        const auto below = settled & ((std::uint64_t{1} << i) - 1);
+                        settled = below | (i < 63 ? (settled >> (i + 1)) << i : 0);
+                    }
+                    unsettle(i - 1);
+                    unsettle(i);
+                }
                 else
                     ++i;
             }
             if (!moved)
                 break;
+        }
+
+        // Collapse intermediate points that converged onto a neighbor during relaxation.
+        for (auto i = size_t{1}; i + 1 < points.size();)
+        {
+            if ((points[i] - points[i - 1]).length() <= 1e-5f || (points[i + 1] - points[i]).length() <= 1e-5f)
+                points.erase(points.begin() + i);
+            else
+                ++i;
         }
 
         Vector3f previousDirection;

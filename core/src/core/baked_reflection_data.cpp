@@ -16,6 +16,8 @@
 
 #include "baked_reflection_data.h"
 
+#include <cmath>
+
 #include "thread_pool.h"
 
 namespace ipl {
@@ -273,6 +275,45 @@ flatbuffers::Offset<Serialized::BakedReflectionsData> BakedReflectionsData::seri
 int BakedReflectionsData::numProbes() const
 {
     return static_cast<int>(mNeedsUpdate.size());
+}
+
+void BakedReflectionsData::copyProbe(int index, const BakedReflectionsData& source, int sourceIndex)
+{
+    if (&source == this && index == sourceIndex)
+        return;
+
+    if (mHasConvolution && source.mHasConvolution)
+    {
+        mEnergyFields[index].reset();
+        if (const auto* field = source.mEnergyFields[sourceIndex].get())
+        {
+            // ceil(duration / kBinDuration) must give back exactly numBins.
+            auto order = static_cast<int>(std::lround(std::sqrt(static_cast<float>(field->numChannels())))) - 1;
+            auto copy = make_unique<EnergyField>((field->numBins() - 0.5f) * EnergyField::kBinDuration, order);
+            copy->copyFrom(*field);
+            mEnergyFields[index] = std::move(copy);
+        }
+    }
+
+    if (mHasParametric && source.mHasParametric)
+        mReverbs[index] = source.mReverbs[sourceIndex];
+
+    mNeedsUpdate[index] = source.mNeedsUpdate[sourceIndex];
+}
+
+void BakedReflectionsData::ensureLayers(bool convolution, bool parametric)
+{
+    if (convolution && !mHasConvolution)
+    {
+        mEnergyFields.resize(mNeedsUpdate.size());
+        mHasConvolution = true;
+    }
+
+    if (parametric && !mHasParametric)
+    {
+        mReverbs.resize(mNeedsUpdate.size());
+        mHasParametric = true;
+    }
 }
 
 void BakedReflectionsData::setHasConvolution(bool hasConvolution)

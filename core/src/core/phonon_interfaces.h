@@ -595,6 +595,8 @@ public:
     virtual void getEnergyField(IPLBakedDataIdentifier* identifier, int probeIndex, IEnergyField* energyField) = 0;
 
     virtual void getReverb(IPLBakedDataIdentifier* identifier, int probeIndex, float* reverbTimes) = 0;
+
+    virtual void copyBakedProbe(IPLint32 probeIndex, IProbeBatch* source, IPLint32 sourceIndex, IPLBakedDataIdentifier* identifier) = 0;
 };
 
 class ISimulator
@@ -2235,6 +2237,14 @@ void IPLCALL iplProbeBatchGetReverb(IPLProbeBatch probeBatch, IPLBakedDataIdenti
         return;
 
     reinterpret_cast<api::IProbeBatch*>(probeBatch)->getReverb(identifier, probeIndex, reverbTimes);
+}
+
+void IPLCALL iplProbeBatchCopyBakedProbe(IPLProbeBatch probeBatch, IPLint32 probeIndex, IPLProbeBatch source, IPLint32 sourceIndex, IPLBakedDataIdentifier* identifier)
+{
+    if (!probeBatch || !source)
+        return;
+
+    reinterpret_cast<api::IProbeBatch*>(probeBatch)->copyBakedProbe(probeIndex, reinterpret_cast<api::IProbeBatch*>(source), sourceIndex, identifier);
 }
 
 void IPLCALL iplReflectionsBakerBake(IPLContext context,

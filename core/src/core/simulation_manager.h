@@ -212,6 +212,9 @@ private:
     unique_ptr<IReconstructor> mCPUReconstructor;
     unique_ptr<HybridReverbEstimator> mHybridReverbEstimator;
     unique_ptr<OverlapSavePartitioner> mPartitioner;
+    // One per pool thread: each source's impulse response is reconstructed and partitioned on its own job.
+    vector<unique_ptr<IReconstructor>> mThreadReconstructors;
+    vector<unique_ptr<OverlapSavePartitioner>> mThreadPartitioners;
     shared_ptr<OpenCLDevice> mOpenCL;
     shared_ptr<TANDevice> mTAN;
     map<const ProbeBatch*, shared_ptr<PathSimulator>> mPathSimulators[2];

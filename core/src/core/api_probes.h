@@ -99,6 +99,8 @@ public:
     virtual void getEnergyField(IPLBakedDataIdentifier* identifier, int probeIndex, IEnergyField* energyField) override;
 
     virtual void getReverb(IPLBakedDataIdentifier* identifier, int probeIndex, float* reverbTimes) override;
+
+    virtual void copyBakedProbe(IPLint32 probeIndex, IProbeBatch* source, IPLint32 sourceIndex, IPLBakedDataIdentifier* identifier) override;
 };
 
 }

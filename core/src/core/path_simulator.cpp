@@ -40,8 +40,12 @@ PathSimulator::PathSimulator(const ProbeBatch& probes,
 {
     mProbePath.nodes.reserve(16);
     mRoutePoints.reserve(18);
-    for (auto& path : mResolvedPaths)
-        path.bends.reserve(16);
+    for (auto i = 0; i < kMaxPaths; ++i)
+    {
+        mResolvedPaths[i].bends.reserve(16);
+        mPulledPoints[i].reserve(18);
+        mRelaxedPoints[i].reserve(18);
+    }
 }
 
 bool PathSimulator::isPathOccluded(const SoundPath& path,
@@ -190,10 +194,7 @@ bool PathSimulator::findPaths(const Vector3f& source,
                 }
             }
         }
-        else
-        {
-            return false;
-        }
+        // With no valid probe there is no route: the outputs below say so, instead of keeping the last route's.
     }
     else
     {
@@ -330,9 +331,23 @@ void PathSimulator::findPathsFromSourceProbeToListenerProbe(const Vector3f& sour
         append(probes[listenerProbeIndex].influence.center);
         append(listener);
 
-        if (!mResolvedPaths[numPaths].resolve(mRoutePoints,
-                [&](const Vector3f& a, const Vector3f& b) { return scene.isOccluded(a, b); }))
+        const auto occluded = [&](const Vector3f& a, const Vector3f& b) { return scene.isOccluded(a, b); };
+        if (!ResolvedPath::pull(mRoutePoints, occluded))
             return;
+        // Routes through different listener probes often pull to the same points, and relaxing them gives the same
+        // result: reuse it (the refinement is most of the pathing cost).
+        auto same = 0;
+        while (same < numPaths && mPulledPoints[same] != mRoutePoints)
+            ++same;
+        mPulledPoints[numPaths] = mRoutePoints;
+        if (same < numPaths)
+        {
+            mResolvedPaths[numPaths] = mResolvedPaths[same];
+            mRoutePoints = mRelaxedPoints[same];
+        }
+        else if (!mResolvedPaths[numPaths].relax(mRoutePoints, occluded))
+            return;
+        mRelaxedPoints[numPaths] = mRoutePoints;
         if (validationRayVisualization)
         {
             for (auto i = size_t{1}; i < mRoutePoints.size(); ++i)

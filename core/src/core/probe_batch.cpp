@@ -18,6 +18,9 @@
 
 #include "baked_reflection_data.h"
 #include "path_data.h"
+#include "scene.h"
+
+#include <algorithm>
 
 namespace ipl {
 
@@ -154,6 +157,61 @@ void ProbeBatch::getInfluencingProbes(const Vector3f& point,
     for (auto i = 0; i < ProbeNeighborhood::kMaxProbesPerBatch; ++i)
     {
         neighborhood.batches[offset + i] = this;
+    }
+}
+
+void ProbeBatch::getVisibleInfluencingProbes(const IScene& scene,
+                                             const Vector3f& point,
+                                             ProbeNeighborhood& neighborhood)
+{
+    assert(mProbeTree);
+
+    constexpr auto kSlots = ProbeNeighborhood::kMaxProbesPerBatch;
+    vector<std::pair<float, int>> candidates;
+    mProbeTree->getAllInfluencingProbes(point, mProbes.data(), candidates);
+    std::sort(candidates.begin(), candidates.end());
+
+    auto kept = 0;
+    for (size_t first = 0; first < candidates.size() && kept < kSlots; first += kSlots)
+    {
+        const auto n = static_cast<int>(std::min<size_t>(kSlots, candidates.size() - first));
+        Ray rays[kSlots];
+        float minDistances[kSlots], maxDistances[kSlots];
+        bool occluded[kSlots] = {};
+        bool rayOccluded[kSlots] = {};
+        int raySlots[kSlots];
+        int rayCount = 0;
+        for (auto i = 0; i < n; ++i)
+        {
+            const auto dir = mProbes[candidates[first + i].second].influence.center - point;
+            const auto dist = dir.length();
+            if (dist <= 1e-6f)
+                continue;
+            rays[rayCount] = {point, dir / dist};
+            minDistances[rayCount] = 0.0f;
+            maxDistances[rayCount] = dist;
+            raySlots[rayCount] = i;
+            ++rayCount;
+        }
+        if (rayCount > 0)
+        {
+            scene.anyHits(rayCount, rays, minDistances, maxDistances, rayOccluded);
+            for (auto r = 0; r < rayCount; ++r)
+                occluded[raySlots[r]] = rayOccluded[r];
+        }
+        for (auto i = 0; i < n && kept < kSlots; ++i)
+        {
+            if (occluded[i])
+                continue;
+            neighborhood.batches[kept] = this;
+            neighborhood.probeIndices[kept] = candidates[first + i].second;
+            ++kept;
+        }
+    }
+    for (; kept < kSlots; ++kept)
+    {
+        neighborhood.batches[kept] = nullptr;
+        neighborhood.probeIndices[kept] = -1;
     }
 }
 

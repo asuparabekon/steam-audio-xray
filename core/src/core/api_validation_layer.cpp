@@ -2082,6 +2082,19 @@ public:
 
         CProbeBatch::getReverb(identifier, probeIndex, reverbTimes);
     }
+
+    virtual void copyBakedProbe(IPLint32 probeIndex, IProbeBatch* source, IPLint32 sourceIndex, IPLBakedDataIdentifier* identifier) override
+    {
+        VALIDATE(IPLint32, probeIndex, (0 <= probeIndex && probeIndex < getNumProbes()));
+        VALIDATE_POINTER(source);
+        VALIDATE_POINTER(identifier);
+        if (identifier)
+        {
+            VALIDATE_IPLBakedDataIdentifier((*identifier));
+        }
+
+        CProbeBatch::copyBakedProbe(probeIndex, source, sourceIndex, identifier);
+    }
 };
 
 

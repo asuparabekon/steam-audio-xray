@@ -17,6 +17,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
 
 namespace ipl {
 
@@ -28,47 +29,53 @@ template <typename T>
 class TripleBuffer
 {
 public:
+    static_assert(alignof(T) >= 2, "TripleBuffer tags bit 0 of T*");
+
     unique_ptr<T>       writeBuffer;
-    unique_ptr<T>       shareBuffer;
     unique_ptr<T>       readBuffer;
 
-    TripleBuffer()
-        : mNewDataWritten(false)
-    {}
+    TripleBuffer() = default;
+    TripleBuffer(const TripleBuffer&) = delete;
+    TripleBuffer& operator=(const TripleBuffer&) = delete;
+
+    ~TripleBuffer()
+    {
+        unique_ptr<T>{ pointer(mShare.load()) };
+    }
 
     template <typename... Args>
     void initBuffers(Args&&... args)
     {
         writeBuffer = ipl::make_unique<T>(std::forward<Args>(args)...);
-        shareBuffer = ipl::make_unique<T>(std::forward<Args>(args)...);
+        unique_ptr<T>{ pointer(mShare.exchange(reinterpret_cast<uintptr_t>(ipl::make_unique<T>(std::forward<Args>(args)...).release()))) };
         readBuffer  = ipl::make_unique<T>(std::forward<Args>(args)...);
     }
 
+    // The newest data wins: a commit replaces an unread one. Dropping the new data instead left a reader that had
+    // not read for a while (an idle effect) on an older result for good, once the writer had no reason to write again.
+    // Lock-free: the shared buffer is one atomic pointer, its low bit set while it holds unread data; each side
+    // exchanges its own buffer for it, so neither ever waits for the other (the reader is the audio thread).
     void commitWriteBuffer()
     {
-        if (!mNewDataWritten)
-        {
-            shareBuffer.swap(writeBuffer);
-            mNewDataWritten = true;
-        }
+        const auto old = mShare.exchange(reinterpret_cast<uintptr_t>(writeBuffer.release()) | kNew, std::memory_order_acq_rel);
+        writeBuffer.reset(pointer(old));
     }
 
     bool updateReadBuffer()
     {
-        auto newDataRead = false;
+        if (!(mShare.load(std::memory_order_acquire) & kNew))
+            return false;
 
-        if (mNewDataWritten)
-        {
-            readBuffer.swap(shareBuffer);
-            newDataRead = true;
-            mNewDataWritten = false;
-        }
-
-        return newDataRead;
+        const auto old = mShare.exchange(reinterpret_cast<uintptr_t>(readBuffer.release()), std::memory_order_acq_rel);
+        readBuffer.reset(pointer(old));
+        return true;
     }
 
 private:
-    std::atomic<bool>   mNewDataWritten;
+    static constexpr uintptr_t kNew = 1;
+    static T* pointer(uintptr_t value) { return reinterpret_cast<T*>(value & ~kNew); }
+
+    std::atomic<uintptr_t> mShare{ 0 };
 };
 
 }

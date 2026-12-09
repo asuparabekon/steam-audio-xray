@@ -87,6 +87,8 @@ private:
     std::array<ResolvedPath, kMaxPaths> mResolvedPaths;
     ProbePath mProbePath;
     vector<Vector3f> mRoutePoints;
+    std::array<vector<Vector3f>, kMaxPaths> mPulledPoints; // this source's routes, for reuse of the refinement
+    std::array<vector<Vector3f>, kMaxPaths> mRelaxedPoints;
 
     void findPathsFromSourceProbe(const Vector3f& source,
                                   const Vector3f& listener,
