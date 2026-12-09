@@ -19,4 +19,4 @@ Steam Audio supports Unity 2017.3+, Unreal Engine 4.27+, FMOD Studio 2.0+, and W
 
 ## X-Ray integration
 
-See [xray/README.md](xray/README.md) for the pathing changes, SSE fix and tests.
+See [xray/README.md](xray/README.md) for the changes in this fork and their tests.

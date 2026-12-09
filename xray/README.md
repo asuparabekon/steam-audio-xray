@@ -1,7 +1,9 @@
 # Steam Audio for X-Ray
 
 Based on Steam Audio 4.8.1. This fork changes how baked probe paths are used
-for sound direction and attenuation in X-Ray, and fixes GPU reflection baking.
+for sound direction and attenuation in X-Ray, fixes probe lookup with overlapping
+probes and GPU reflection baking, builds reflection responses on the thread pool,
+and adds an API to share a baked probe between batches.
 
 ## Pathing changes
 
@@ -18,6 +20,36 @@ shows the resolved route, including its source and listener connections.
 
 Path refinement uses the existing probe graph; it cannot find a route through
 an opening the probes do not cover. The baked data format is unchanged.
+
+Routes through different listener probes often pull to the same points, so each
+pulled route is refined once per source and the result reused. Points that did
+not move on their last visit are skipped until they or a neighbor move. When no
+valid probe can be found, the outputs report no route instead of keeping the
+previous one.
+
+## Probe lookup
+
+With overlapping probe spheres, the lookup keeps the nearest probes whose sphere
+holds the point, up to the influencing-probe limit, instead of the first ones the
+tree traversal meets. Pathing also requires the probes to see the point.
+
+The reflection probe lookup leaves out batches without baked reflections (for
+example, pathing-only batches), which used to take a share of the weights and
+index the wrong arrays.
+
+`iplProbeBatchCopyBakedProbe` copies one probe's baked reflections data (energy
+field and parametric reverb) from a probe in another batch, adding the data layer
+if the batch has none, so a probe shared by overlapping batches is baked once.
+
+## Reflection simulation
+
+Each source's reflection response is reconstructed and partitioned on the thread
+pool instead of serially. The CPU reconstructor's noise is seeded the same in
+every instance, so a response does not depend on which thread builds it.
+
+`TripleBuffer` is lock-free and the newest data wins: a commit replaces unread
+data. Previously, new data was dropped while older data was unread, which could
+leave an idle reader on an old result once the writer stopped writing.
 
 ## SSE fix
 
